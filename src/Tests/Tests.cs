@@ -1,4 +1,7 @@
 ﻿// ReSharper disable UnusedParameter.Local
+
+using System.Reflection.Emit;
+
 public class Tests
 {
     [Fact]
@@ -233,6 +236,133 @@ public class Tests
         }
     }
 
+    [Theory]
+    [InlineData(typeof(int[][,]), "int[][,]")]
+    [InlineData(typeof(int[,][]), "int[,][]")]
+    [InlineData(typeof(int?[][]), "int?[][]")]
+    [InlineData(typeof(List<int[][,]>[,]), "List<int[][,]>[,]")]
+    public void ArrayRanks(Type type, string expected) =>
+        Assert.Equal(expected, type.SimpleName());
+
+    [Fact]
+    public void AnonymousArray()
+    {
+        var array = new[] {new {X = 1}};
+        Assert.Equal("dynamic[]", array.GetType().SimpleName());
+        Assert.Equal("List<dynamic[]>", new[] {array}.ToList().GetType().SimpleName());
+    }
+
+    [Fact]
+    public void NameContainingAnonymousType() =>
+        Assert.Equal("Tests.MyAnonymousTypeCache", typeof(MyAnonymousTypeCache).SimpleName());
+
+    class MyAnonymousTypeCache;
+
+    [Theory]
+    [InlineData(typeof(FileLocal), "FileLocal")]
+    [InlineData(typeof(FileLocal.Nested), "FileLocal.Nested")]
+    [InlineData(typeof(FileLocalGeneric<int>), "FileLocalGeneric<int>")]
+    [InlineData(typeof(FileLocalGeneric<int>.Nested), "FileLocalGeneric<int>.Nested")]
+    [InlineData(typeof(FileLocalList), "FileLocalList")]
+    [InlineData(typeof(List<FileLocal>), "List<FileLocal>")]
+    public void FileLocalTypes(Type type, string expected) =>
+        Assert.Equal(expected, type.SimpleName());
+
+    [Theory]
+    [InlineData(typeof(Dictionary<int, string>.Enumerator), "Dictionary<int, string>.Enumerator")]
+    [InlineData(typeof(One<int>.Two<string>), "Tests.One<int>.Two<string>")]
+    [InlineData(typeof(Outer<int>.Middle.Inner<string>), "Tests.Outer<int>.Middle.Inner<string>")]
+    [InlineData(typeof(Outer<>.Middle.Inner<>), "Tests.Outer<T>.Middle.Inner<K>")]
+    public void NestedInGeneric(Type type, string expected) =>
+        Assert.Equal(expected, type.SimpleName());
+
+    public class Outer<T>
+    {
+        public class Middle
+        {
+            public class Inner<K>;
+        }
+    }
+
+    [Fact]
+    public void ByRefParameters()
+    {
+        var method = typeof(Tests).GetMethod(nameof(MethodWithByRef))!;
+        Assert.Equal(
+            "Tests.MethodWithByRef(ref int byRef, in Guid? byIn, out List<int> byOut)",
+            method.SimpleName());
+        Assert.Equal("ref int", method.GetParameters()[0].ParameterType.SimpleName());
+    }
+
+    public static void MethodWithByRef(ref int byRef, in Guid? byIn, out List<int> byOut) =>
+        byOut = [];
+
+    [Fact]
+    public void Pointers()
+    {
+        Assert.Equal("int*", typeof(int).MakePointerType().SimpleName());
+        Assert.Equal("void*", typeof(void).MakePointerType().SimpleName());
+        Assert.Equal("List<int>**", typeof(List<int>).MakePointerType().MakePointerType().SimpleName());
+    }
+
+#if NET8_0_OR_GREATER
+
+    [Fact]
+    public unsafe void FunctionPointers()
+    {
+        Assert.Equal("delegate*<void>", typeof(delegate*<void>).SimpleName());
+        Assert.Equal("delegate*<int, string, bool>", typeof(delegate*<int, string, bool>).SimpleName());
+        Assert.Equal("delegate* unmanaged<int*, void>", typeof(delegate* unmanaged<int*, void>).SimpleName());
+        Assert.Equal("delegate*<int, void>[]", typeof(delegate*<int, void>[]).SimpleName());
+    }
+
+    [Fact]
+    public void AsyncIterator()
+    {
+        Assert.Equal("IAsyncEnumerable<int>", MethodWithAsyncYield().GetType().SimpleName());
+        Assert.Equal("IAsyncEnumerable<dynamic>", AsyncYield(new {X = 1}).GetType().SimpleName());
+    }
+
+    static async IAsyncEnumerable<int> MethodWithAsyncYield()
+    {
+        await Task.Yield();
+        yield return 1;
+    }
+
+    static async IAsyncEnumerable<T> AsyncYield<T>(T value)
+    {
+        await Task.Yield();
+        yield return value;
+    }
+
+#endif
+
+    [Fact]
+    public void IndexerParameter()
+    {
+        var indexer = typeof(WithIndexer).GetProperty("Item")!;
+        Assert.Equal("'key' of Tests.WithIndexer.Item", indexer.GetIndexParameters()[0].SimpleName());
+    }
+
+    public class WithIndexer
+    {
+        public int this[string key] => key.Length;
+    }
+
+    [Fact]
+    public void ReturnParameter()
+    {
+        var method = typeof(string).GetMethod("Trim", [])!;
+        Assert.Equal("return of string.Trim()", method.ReturnParameter.SimpleName());
+    }
+
+    [Fact]
+    public void MethodWithNoDeclaringType()
+    {
+        var method = new DynamicMethod("Foo", typeof(void), [typeof(int), typeof(string)]);
+        Assert.Equal("Module.Foo(int, string)", method.SimpleName());
+    }
+
     [Fact]
     public Task Redirect()
     {
@@ -244,6 +374,19 @@ public class Tests
 
     public class To;
 }
+
+file class FileLocal
+{
+    public class Nested;
+}
+
+file class FileLocalGeneric<T>
+{
+    public class Nested;
+}
+
+file class FileLocalList :
+    List<int>;
 
 namespace MyNamespace
 {

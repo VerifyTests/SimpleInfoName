@@ -17,6 +17,12 @@ public static partial class TypeNameConverter
             return SimpleName(method);
         }
 
+        // The parameters of an indexer
+        if (methodBase is PropertyInfo property)
+        {
+            return SimpleName(property);
+        }
+
         throw new InvalidOperationException();
     }
 
@@ -25,25 +31,11 @@ public static partial class TypeNameConverter
             method,
             _ =>
             {
-                var declaringType = SimpleName(method.DeclaringType!);
+                // Null for a DynamicMethod, which includes a compiled expression
+                var declaringType = method.DeclaringType is null
+                    ? "Module"
+                    : SimpleName(method.DeclaringType);
 
-                var parameters = method.GetParameters();
-                if (parameters.Length == 0)
-                {
-                    return $"{declaringType}.{method.Name}()";
-                }
-
-                var builder = new StringBuilder($"{declaringType}.{method.Name}(");
-                foreach (var parameter in parameters)
-                {
-                    builder.Append(SimpleName(parameter.ParameterType));
-                    builder.Append(' ');
-                    builder.Append(parameter.Name);
-                    builder.Append(", ");
-                }
-
-                builder.Length -= 2;
-                builder.Append(')');
-                return builder.ToString();
+                return $"{declaringType}.{method.Name}({ParameterList(method)})";
             });
 }
