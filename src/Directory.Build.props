@@ -4,7 +4,7 @@
     <!-- IL2070 is a linker warning from Squash, for reflection the source already
          suppresses with pragmas the linker cannot see. -->
     <NoWarn>CS1591;CS0649;xUnit1026;xUnit1013;NU1608;NU1109;IL2070</NoWarn>
-    <Version>3.2.1</Version>
+    <Version>3.2.2</Version>
     <AssemblyVersion>1.0.0</AssemblyVersion>
     <PackageTags>Type, Naming</PackageTags>
     <Description>Generates simple names info (types, parameters, properties, fields, and methods).</Description>
