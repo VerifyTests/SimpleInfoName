@@ -56,7 +56,11 @@ jobs:
         run: dotnet test src --configuration Release --no-build --no-restore
 
       - name: AOT publish
-        run: dotnet publish src/SimpleInfoName.AotTests/SimpleInfoName.AotTests.csproj --configuration Release
+        run: dotnet publish src/SimpleInfoName.AotTests/SimpleInfoName.AotTests.csproj --configuration Release --output aot
+
+      # Publishing succeeds even when a type is missing at run time, so run the app too
+      - name: AOT test
+        run: ./aot/SimpleInfoName.AotTests.exe
 
       - name: Upload received on failure
         if: failure()
