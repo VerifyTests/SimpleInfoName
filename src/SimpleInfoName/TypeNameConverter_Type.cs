@@ -23,76 +23,65 @@ public static partial class TypeNameConverter
     public static void AddRedirect(Type from, Func<Type, Type> convert) =>
         redirects[from] = convert;
 
-    static ConcurrentDictionary<Type, string> cacheDictionary = new(
-        [
-            new(typeof(object), "object"),
-            new(typeof(Type), "Type"),
-            new(typeof(char), "char"),
-            new(typeof(char?), "char?"),
-            new(typeof(string), "string"),
-            new(typeof(sbyte), "sbyte"),
-            new(typeof(sbyte?), "sbyte?"),
-            new(typeof(byte), "byte"),
-            new(typeof(byte?), "byte?"),
-            new(typeof(bool), "bool"),
-            new(typeof(bool?), "bool?"),
-            new(typeof(short), "short"),
-            new(typeof(short?), "short?"),
-            new(typeof(ushort), "ushort"),
-            new(typeof(ushort?), "ushort?"),
-            new(typeof(int), "int"),
-            new(typeof(int?), "int?"),
-            new(typeof(uint), "uint"),
-            new(typeof(uint?), "uint?"),
-            new(typeof(long), "long"),
-            new(typeof(long?), "long?"),
-#if NET7_0_OR_GREATER
-            new(typeof(Int128), "Int128"),
-            new(typeof(Int128?), "Int128?"),
-#endif
-            new(typeof(ulong), "ulong"),
-            new(typeof(ulong?), "ulong?"),
-            new(typeof(nint), "nint"),
-            new(typeof(nint?), "nint"),
-            new(typeof(nuint), "nuint"),
-            new(typeof(nuint?), "nuint?"),
-            new(typeof(decimal), "decimal"),
-            new(typeof(decimal?), "decimal?"),
-            new(typeof(float), "float"),
-            new(typeof(float?), "float?"),
-            new(typeof(double), "double"),
-            new(typeof(double?), "double?"),
-            new(typeof(Guid), "Guid"),
-            new(typeof(Guid?), "Guid?"),
-            new(typeof(DateTime), "DateTime"),
-            new(typeof(DateTime?), "DateTime?"),
-            new(typeof(DateTimeOffset), "DateTimeOffset"),
-            new(typeof(DateTimeOffset?), "DateTimeOffset?"),
-            new(typeof(TimeSpan), "TimeSpan"),
-            new(typeof(TimeSpan?), "TimeSpan?"),
-            new(typeof(Uri), "Uri"),
-            new(typeof(Action), "Action"),
-            new(typeof(Exception), "Exception"),
-            new(typeof(ArgumentException), "ArgumentException"),
-            new(typeof(ArgumentNullException), "ArgumentNullException"),
-            new(typeof(ArgumentOutOfRangeException), "ArgumentOutOfRangeException"),
-#if NET5_0_OR_GREATER
-            new(typeof(Half), "Half"),
-            new(typeof(Half?), "Half?"),
-#endif
-#if NET6_0_OR_GREATER
-            new(typeof(Date), "DateOnly"),
-            new(typeof(Date?), "DateOnly?"),
-            new(typeof(Time), "TimeOnly"),
-            new(typeof(Time?), "TimeOnly?"),
-#endif
-        ]);
+    static ConcurrentDictionary<Type, string> cacheDictionary = [];
 
     public static string SimpleName(this Type type) =>
         cacheDictionary.GetOrAdd(type, Inner);
 
+    // Computed on a miss, rather than seeding cacheDictionary. Every process pays for every seed,
+    // and a seed costs more at startup than the single lookup it saves.
+    static string? Alias(Type type) =>
+        type switch
+        {
+            _ when type == typeof(object) => "object",
+            _ when type == typeof(string) => "string",
+            _ when type == typeof(bool) => "bool",
+            _ when type == typeof(char) => "char",
+            _ when type == typeof(sbyte) => "sbyte",
+            _ when type == typeof(byte) => "byte",
+            _ when type == typeof(short) => "short",
+            _ when type == typeof(ushort) => "ushort",
+            _ when type == typeof(int) => "int",
+            _ when type == typeof(uint) => "uint",
+            _ when type == typeof(long) => "long",
+            _ when type == typeof(ulong) => "ulong",
+            _ when type == typeof(nint) => "nint",
+            _ when type == typeof(nuint) => "nuint",
+            _ when type == typeof(decimal) => "decimal",
+            _ when type == typeof(float) => "float",
+            _ when type == typeof(double) => "double",
+            // Not keywords. Listed so that their nullable forms get the `?` shorthand
+            _ when type == typeof(Guid) => "Guid",
+            _ when type == typeof(DateTime) => "DateTime",
+            _ when type == typeof(DateTimeOffset) => "DateTimeOffset",
+            _ when type == typeof(TimeSpan) => "TimeSpan",
+#if NET5_0_OR_GREATER
+            _ when type == typeof(Half) => "Half",
+#endif
+#if NET6_0_OR_GREATER
+            _ when type == typeof(Date) => "DateOnly",
+            _ when type == typeof(Time) => "TimeOnly",
+#endif
+#if NET7_0_OR_GREATER
+            _ when type == typeof(Int128) => "Int128",
+#endif
+            _ => null
+        };
+
     static string Inner(Type type)
     {
+        if (Alias(type) is { } alias)
+        {
+            return alias;
+        }
+
+        // Other nullables, for example of an enum, keep the Nullable<T> form
+        if (Nullable.GetUnderlyingType(type) is { } underlying &&
+            Alias(underlying) is { } underlyingAlias)
+        {
+            return $"{underlyingAlias}?";
+        }
+
         foreach (var redirect in redirects)
         {
             if (redirect.Key.IsAssignableFrom(type))
