@@ -134,7 +134,22 @@ public static class Program
         // Test array type
         var array = typeof(string[]).SimpleName();
         Console.WriteLine($"string[] SimpleName: {array}");
+
+        // Test a type nested in a generic, where nothing else uses that instantiation of the generic
+        var nested = typeof(TestGeneric<TestStruct>.Nested<int>).SimpleName();
+        Console.WriteLine($"TestGeneric<TestStruct>.Nested<int> SimpleName: {nested}");
+        if (nested != "TestGeneric<TestStruct>.Nested<int>")
+        {
+            throw new($"Expected 'TestGeneric<TestStruct>.Nested<int>', got '{nested}'");
+        }
     }
+}
+
+public struct TestStruct;
+
+public class TestGeneric<T>
+{
+    public class Nested<K>;
 }
 
 public class TestClass

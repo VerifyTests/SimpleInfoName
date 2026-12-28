@@ -3,8 +3,6 @@
 // SimpleInfoName is fundamentally a reflection-based library for generating type names.
 // Suppress AOT warnings as the library requires type metadata to be preserved by the caller.
 #pragma warning disable IL2070 // 'this' argument does not satisfy 'DynamicallyAccessedMemberTypes'
-#pragma warning disable IL2055 // Call to 'Type.MakeGenericType' can not be statically analyzed
-#pragma warning disable IL3050 // Using member which has 'RequiresDynamicCodeAttribute'
 #pragma warning disable IL2072 // Target parameter doesn't have matching annotations
 #pragma warning disable IL2111 // Method with DynamicallyAccessedMembers is accessed via reflection
 
@@ -33,6 +31,7 @@ public static partial class TypeNameConverter
     static string? Alias(Type type) =>
         type switch
         {
+            _ when type == typeof(void) => "void",
             _ when type == typeof(object) => "object",
             _ when type == typeof(string) => "string",
             _ when type == typeof(bool) => "bool",
@@ -82,15 +81,39 @@ public static partial class TypeNameConverter
             return $"{underlyingAlias}?";
         }
 
-        foreach (var redirect in redirects)
+        if (FindRedirect(type) is { } redirect)
         {
-            if (redirect.Key.IsAssignableFrom(type))
-            {
-                return redirect.Value(type).SimpleName();
-            }
+            return redirect(type).SimpleName();
         }
 
-        var name = type.Name;
+        if (type.IsArray)
+        {
+            return ArrayName(type);
+        }
+
+        if (type.IsByRef)
+        {
+            return $"ref {SimpleName(type.GetElementType()!)}";
+        }
+
+        if (type.IsPointer)
+        {
+            return $"{SimpleName(type.GetElementType()!)}*";
+        }
+
+#if NET8_0_OR_GREATER
+        if (type.IsFunctionPointer)
+        {
+            return FunctionPointerName(type);
+        }
+#endif
+
+        if (type.IsGenericParameter)
+        {
+            return type.Name;
+        }
+
+        var name = RemoveFileLocalPrefix(type.Name);
 
         if (IsAnonType(name))
         {
@@ -103,70 +126,91 @@ public static partial class TypeNameConverter
         {
             foreach (var iface in type.GetInterfaces())
             {
-                if (!iface.IsGenericType ||
-                    iface.GetGenericTypeDefinition() != typeof(IEnumerable<>))
+                if (IsEnumerable(iface))
                 {
-                    continue;
+                    return SimpleName(iface);
                 }
-
-                if (iface.GetGenericArguments()[0].IsAnonType())
-                {
-                    return "IEnumerable<dynamic>";
-                }
-
-                return SimpleName(iface);
             }
         }
 
-        if (type.IsGenericParameter)
-        {
-            return name;
-        }
+        return NameWithArguments(type, type.GetGenericArguments());
+    }
 
-        if (type.IsArray)
+    static Func<Type, Type>? FindRedirect(Type type)
+    {
+        foreach (var redirect in redirects)
         {
-            var elementType = type.GetElementType()!;
-            var rank = type.GetArrayRank();
-
-            return $"{SimpleName(elementType)}[{new string(',', rank - 1)}]";
-        }
-
-        Type? declaringType = null;
-        if (type.IsGenericType)
-        {
-            var genericArguments = type.GetGenericArguments();
-            if (type.IsNested)
+            if (redirect.Key.IsAssignableFrom(type))
             {
-                declaringType = type.DeclaringType!;
-                if (declaringType.IsGenericTypeDefinition)
-                {
-                    var parentGenericCount = declaringType.GetGenericArguments().Length;
-                    var typeArguments = genericArguments.Take(parentGenericCount).ToArray();
-                    declaringType = declaringType.MakeGenericType(typeArguments);
-                    genericArguments = genericArguments.Skip(parentGenericCount).ToArray();
-                }
-            }
-
-            if (genericArguments.Length != 0)
-            {
-                var tick = name.IndexOf('`');
-                var builder = new StringBuilder();
-                builder.Append(name, 0, tick);
-                builder.Append('<');
-                foreach (var argument in genericArguments)
-                {
-                    builder.Append(SimpleName(argument));
-                    builder.Append(", ");
-                }
-
-                builder.Length -= 2;
-                builder.Append('>');
-                name = builder.ToString();
+                return redirect.Value;
             }
         }
-        else if (type.IsNested)
+
+        return null;
+    }
+
+    // C# writes the outermost rank first, so int[][,] is an array of int[,]
+    static string ArrayName(Type type)
+    {
+        var ranks = new StringBuilder();
+        do
         {
-            declaringType = type.DeclaringType!;
+            ranks.Append('[');
+            ranks.Append(',', type.GetArrayRank() - 1);
+            ranks.Append(']');
+            type = type.GetElementType()!;
+        } while (type.IsArray &&
+                 FindRedirect(type) is null);
+
+        return $"{SimpleName(type)}{ranks}";
+    }
+
+#if NET8_0_OR_GREATER
+    static string FunctionPointerName(Type type)
+    {
+        var builder = new StringBuilder("delegate*");
+        if (type.IsUnmanagedFunctionPointer)
+        {
+            builder.Append(" unmanaged");
+        }
+
+        builder.Append('<');
+        foreach (var parameter in type.GetFunctionPointerParameterTypes())
+        {
+            builder.Append(SimpleName(parameter));
+            builder.Append(", ");
+        }
+
+        builder.Append(SimpleName(type.GetFunctionPointerReturnType()));
+        builder.Append('>');
+        return builder.ToString();
+    }
+#endif
+
+    // The declaring type of a closed generic is always the open definition, so the arguments are passed
+    // down. Closing the definition with MakeGenericType instead would throw under AOT.
+    static string NameWithArguments(Type type, Type[] arguments)
+    {
+        var name = RemoveFileLocalPrefix(type.Name);
+        var declaringType = type.DeclaringType;
+
+        // The arguments of a nested type start with those of its declaring type
+        var inheritedCount = declaringType?.GetGenericArguments().Length ?? 0;
+        var count = type.GetGenericArguments().Length;
+        if (count > inheritedCount)
+        {
+            var builder = new StringBuilder();
+            builder.Append(name, 0, name.IndexOf('`'));
+            builder.Append('<');
+            for (var i = inheritedCount; i < count; i++)
+            {
+                builder.Append(SimpleName(arguments[i]));
+                builder.Append(", ");
+            }
+
+            builder.Length -= 2;
+            builder.Append('>');
+            name = builder.ToString();
         }
 
         if (declaringType == null)
@@ -174,12 +218,66 @@ public static partial class TypeNameConverter
             return name;
         }
 
-        return $"{SimpleName(declaringType)}.{name}";
+        if (inheritedCount == 0)
+        {
+            return $"{SimpleName(declaringType)}.{name}";
+        }
+
+        if (FindRedirect(declaringType) is { } redirect)
+        {
+            return $"{redirect(declaringType).SimpleName()}.{name}";
+        }
+
+        return $"{NameWithArguments(declaringType, arguments)}.{name}";
     }
 
-    static bool IsAnonType(this Type type) =>
-        type.Name.Contains("AnonymousType");
+    // The compiler names a file-local type <FileName>F{hash of the file path}__Name.
+    // The hash differs between machines, so keep only the name.
+    static string RemoveFileLocalPrefix(string name)
+    {
+        if (name[0] != '<')
+        {
+            return name;
+        }
 
+        var index = name.IndexOf(">F", StringComparison.Ordinal);
+        if (index == -1)
+        {
+            return name;
+        }
+
+        index += 2;
+        var hashStart = index;
+        while (index < name.Length &&
+               name[index] is >= '0' and <= '9' or >= 'A' and <= 'F')
+        {
+            index++;
+        }
+
+        if (index == hashStart ||
+            string.CompareOrdinal(name, index, "__", 0, 2) != 0)
+        {
+            return name;
+        }
+
+        return name.Substring(index + 2);
+    }
+
+    // IAsyncEnumerable is matched by name since it is not in netstandard2.0 or .NET Framework
+    static bool IsEnumerable(Type type)
+    {
+        if (!type.IsGenericType)
+        {
+            return false;
+        }
+
+        var definition = type.GetGenericTypeDefinition();
+        return definition == typeof(IEnumerable<>) ||
+               definition.FullName == "System.Collections.Generic.IAsyncEnumerable`1";
+    }
+
+    // C# uses <>f__AnonymousType0, and VB uses VB$AnonymousType_0
     static bool IsAnonType(string name) =>
-        name.Contains("AnonymousType");
+        name.Contains(">f__AnonymousType") ||
+        name.StartsWith("VB$AnonymousType", StringComparison.Ordinal);
 }
